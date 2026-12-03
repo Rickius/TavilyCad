@@ -1,0 +1,18 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.tavilycad/
+node_modules/
+dist/
+.DS_Store
+
+# Tavily-branded assets: kept locally, not committed
+web/public/assets/
+web/public/fonts/
+
+# Project-construction docs: kept locally, not committed
+CLAUDE.md
+HOW_IT_WORKS.md
+PRD.md
