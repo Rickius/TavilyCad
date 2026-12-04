@@ -20,9 +20,10 @@ class Version:
     stl_path: Path
     step_path: Path
     report: dict
+    parent: int | None = None  # number of the version this one was built from
 
     def summary(self) -> dict:
-        return {"version": self.number, "instruction": self.instruction, "timestamp": self.created, "report": self.report}
+        return {"version": self.number, "instruction": self.instruction, "timestamp": self.created, "report": self.report, "parent": self.parent}
 
 
 @dataclass
@@ -36,6 +37,7 @@ class Project:
     description: dict = field(default_factory=dict)
     versions: list[Version] = field(default_factory=list)
     current: int = -1  # index into versions
+    redo_stack: list[int] = field(default_factory=list)  # version numbers undone, newest last
     counter: int = 0
     kind: str = "image"  # image | logo
     source_url: str | None = None
@@ -55,26 +57,45 @@ class Project:
         return number, self.directory / f"v{number}"
 
     def add_version(self, script: str, instruction: str, stl: Path, step: Path, report: dict) -> Version:
-        # A new edit after an undo discards the redo branch. Version numbers are never reused.
-        self.versions = self.versions[: self.current + 1]
+        # History is append-only: editing after an undo or restore branches from the selected version
+        # and keeps the others. Version numbers are never reused.
+        cur = self.current_version
         self.counter += 1
         number = self.counter
-        v = Version(number, script, instruction, datetime.now(timezone.utc).isoformat(), stl, step, report)
+        v = Version(number, script, instruction, datetime.now(timezone.utc).isoformat(), stl, step, report, parent=cur.number if cur else None)
         self.versions.append(v)
         self.current = len(self.versions) - 1
+        self.redo_stack.clear()
         return v
 
-    def undo(self) -> bool:
-        if self.current > 0:
-            self.current -= 1
-            return True
+    def _select(self, number: int) -> bool:
+        for i, v in enumerate(self.versions):
+            if v.number == number:
+                self.current = i
+                return True
         return False
 
+    def undo(self) -> bool:
+        cur = self.current_version
+        if cur is None or cur.parent is None:
+            return False
+        self.redo_stack.append(cur.number)
+        return self._select(cur.parent)
+
     def redo(self) -> bool:
-        if self.current < len(self.versions) - 1:
-            self.current += 1
-            return True
+        while self.redo_stack:
+            if self._select(self.redo_stack.pop()):
+                return True
         return False
+
+    def restore(self, number: int) -> bool:
+        cur = self.current_version
+        if cur is not None and cur.number == number:
+            return True
+        if not self._select(number):
+            return False
+        self.redo_stack.clear()
+        return True
 
     def state(self) -> dict:
         cur = self.current_version
@@ -88,8 +109,8 @@ class Project:
             "prompt": self.prompt,
             "description": self.description,
             "current_version": cur.number if cur else None,
-            "can_undo": self.current > 0,
-            "can_redo": 0 <= self.current < len(self.versions) - 1,
+            "can_undo": cur is not None and cur.parent is not None,
+            "can_redo": bool(self.redo_stack),
             "versions": [v.summary() for v in self.versions],
             "parameters": [p.model_dump() for p in params],
             "report": cur.report if cur else None,

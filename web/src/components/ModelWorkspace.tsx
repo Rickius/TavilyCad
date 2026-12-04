@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ActivityLog } from "./ActivityLog";
 import { ViewerCanvas } from "./ViewerCanvas";
-import { api } from "../lib/api";
+import { api, type ProjectState } from "../lib/api";
 import { fmtLength, sliderStep, type Units } from "../lib/format";
 import { useHealth } from "../lib/health";
 import { parseModel, type LoadedModel } from "../lib/loadModel";
@@ -66,13 +66,27 @@ export function ModelWorkspace({ session, placeholder, editHint }: { session: Pr
     }
   }
 
-  const messages = useMemo(() => {
-    const out: { who: "user" | "app"; text: string }[] = [];
-    for (const v of project?.versions.slice(1) ?? []) {
-      if (v.instruction.startsWith("Auto-refine")) out.push({ who: "app", text: `${v.instruction}. Saved as v${v.version}.` });
-      else if (v.instruction.startsWith("Set ")) out.push({ who: "app", text: `${v.instruction}. Rebuilt as v${v.version} without a model call.` });
-      else { out.push({ who: "user", text: v.instruction }); out.push({ who: "app", text: `Applied. Rebuilt as v${v.version}.` }); }
+  async function moveInHistory(action: () => Promise<ProjectState>) {
+    if (!projectId || busy || running) return;
+    setBusy(true);
+    session.setProblem(null);
+    try {
+      session.setProject(await action());
+    } catch (err) {
+      session.setProblem({ title: "Could not change the version.", text: err instanceof Error ? err.message : "" });
+    } finally {
+      setBusy(false);
     }
+  }
+
+  const messages = useMemo(() => {
+    const out: { who: "user" | "app"; text: string; version?: number }[] = [];
+    (project?.versions ?? []).forEach((v, i) => {
+      if (i === 0) out.push({ who: "app", text: `First build. Saved as v${v.version}.`, version: v.version });
+      else if (v.instruction.startsWith("Auto-refine")) out.push({ who: "app", text: `${v.instruction}. Saved as v${v.version}.`, version: v.version });
+      else if (v.instruction.startsWith("Set ")) out.push({ who: "app", text: `${v.instruction}. Rebuilt as v${v.version} without a model call.`, version: v.version });
+      else { out.push({ who: "user", text: v.instruction }); out.push({ who: "app", text: `Applied. Rebuilt as v${v.version}.`, version: v.version }); }
+    });
     return out;
   }, [project]);
 
@@ -133,7 +147,15 @@ export function ModelWorkspace({ session, placeholder, editHint }: { session: Pr
         </div>
       </aside>
       <div className="panel ws-edits" style={{ padding: 14, gap: 10 }}>
-        <h2 className="muted" style={{ fontSize: 13 }}>Edits</h2>
+        <div className="edits-head">
+          <h2 className="muted" style={{ fontSize: 13 }}>Edits</h2>
+          {hasModel ? (
+            <div className="edits-actions">
+              <button type="button" className="btn btn--tool" disabled={!project?.can_undo || busy || running} onClick={() => projectId && void moveInHistory(() => api.undo(projectId))} title="Go back to the version this one was built from">Undo</button>
+              <button type="button" className="btn btn--tool" disabled={!project?.can_redo || busy || running} onClick={() => projectId && void moveInHistory(() => api.redo(projectId))} title="Return to the version you undid">Redo</button>
+            </div>
+          ) : null}
+        </div>
         <form className="edit-form" onSubmit={submitEdit}>
           <label className="sr-only" htmlFor="edit">Edit instruction</label>
           <div className="input-wrap input-wrap--text">
@@ -148,7 +170,15 @@ export function ModelWorkspace({ session, placeholder, editHint }: { session: Pr
         {messages.length ? (
           <ul className="messages" aria-label="Edit history, newest first">
             {[...messages].reverse().map((m, i) => (
-              <li key={i} className={m.who === "user" ? "msg msg--user" : "msg"}><small>{m.who === "user" ? "You" : "TavilyCAD"}</small><span>{m.text}</span></li>
+              <li key={i} className={m.who === "user" ? "msg msg--user" : "msg"}>
+                <small>{m.who === "user" ? "You" : "TavilyCAD"}</small>
+                <span>{m.text}</span>
+                {m.version === undefined ? null : m.version === version ? (
+                  <small className="msg-current">Current version</small>
+                ) : (
+                  <button type="button" className="linkbtn msg-restore" disabled={busy || running} onClick={() => projectId && void moveInHistory(() => api.restore(projectId, m.version!))}>Restore v{m.version}</button>
+                )}
+              </li>
             ))}
           </ul>
         ) : null}

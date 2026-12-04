@@ -75,3 +75,10 @@
 .viewer-controls .btn--tool { background: rgba(8, 8, 8, 0.85); }
 
 .ws-edits .messages { max-height: 240px; }
+
+/* Version history controls */
+.edits-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.edits-actions { display: flex; gap: 8px; }
+.msg-current { color: var(--color-green); }
+.msg-restore { align-self: flex-start; font-size: 12px; }
+.msg-restore:disabled { color: var(--text-faint); text-decoration: none; cursor: not-allowed; }

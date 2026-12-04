@@ -99,8 +99,43 @@ def test_full_flow_generate_edit_params_undo(client, monkeypatch):
     client.post(f"/api/projects/{pid}/undo")
     client.post(f"/api/projects/{pid}/undo")
     state = client.post(f"/api/projects/{pid}/params", json={"values": {"WIDTH": 30}}).json()
-    assert state["current_version"] == 6 and not state["can_redo"]  # new edit discards redo branch
-    assert [v["version"] for v in state["versions"]] == [1, 2, 3, 6]
+    assert state["current_version"] == 6 and not state["can_redo"]  # a new edit clears redo...
+    assert [v["version"] for v in state["versions"]] == [1, 2, 3, 4, 5, 6]  # ...but keeps every version
+    assert state["versions"][5]["parent"] == 3 and state["versions"][3]["parent"] == 3
+
+
+def test_restore_and_undo_walk_the_version_tree(client, monkeypatch):
+    monkeypatch.setattr(main, "llm", FakeLLM(good_enough=True))
+    r = create(client).json()
+    pid = r["project_id"]
+    assert wait(client, r["job_id"])["status"] == "done"
+    state = client.get(f"/api/projects/{pid}").json()
+    assert state["current_version"] == 1 and not state["can_undo"] and not state["can_redo"]
+
+    for width in (30, 50, 60):
+        state = client.post(f"/api/projects/{pid}/params", json={"values": {"WIDTH": width}}).json()
+    assert state["current_version"] == 4 and state["can_undo"]
+
+    state = client.post(f"/api/projects/{pid}/versions/2/restore").json()
+    assert state["current_version"] == 2 and "WIDTH = 30" in state["script"]
+    assert state["can_undo"] and not state["can_redo"]  # restore is a jump, not an undo step
+
+    state = client.post(f"/api/projects/{pid}/params", json={"values": {"WIDTH": 55}}).json()
+    assert state["current_version"] == 5 and state["versions"][4]["parent"] == 2
+    assert [v["version"] for v in state["versions"]] == [1, 2, 3, 4, 5]  # v3 and v4 are still there
+
+    state = client.post(f"/api/projects/{pid}/undo").json()  # back to the version v5 was built from
+    assert state["current_version"] == 2 and state["can_redo"]
+    state = client.post(f"/api/projects/{pid}/redo").json()
+    assert state["current_version"] == 5 and not state["can_redo"]
+
+    assert client.get(f"/api/projects/{pid}/versions/3/model.stl").status_code == 200
+    state = client.post(f"/api/projects/{pid}/versions/1/restore").json()
+    assert state["current_version"] == 1 and not state["can_undo"]
+    assert client.post(f"/api/projects/{pid}/undo").status_code == 400
+    assert client.post(f"/api/projects/{pid}/redo").status_code == 400
+    assert client.post(f"/api/projects/{pid}/versions/99/restore").status_code == 404
+    assert client.post(f"/api/projects/{pid}/versions/1/restore").json()["current_version"] == 1  # idempotent
 
 
 def test_generation_fails_after_three_fix_attempts(client, monkeypatch):

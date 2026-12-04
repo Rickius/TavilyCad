@@ -67,7 +67,7 @@ export interface MeshReport {
   warnings: string[];
 }
 export interface Param { name: string; value: number; min: number; max: number; unit: string }
-export interface VersionSummary { version: number; instruction: string; timestamp: string; report: MeshReport }
+export interface VersionSummary { version: number; instruction: string; timestamp: string; report: MeshReport; parent: number | null }
 export interface ProjectState {
   id: string; kind: "image" | "logo"; source_url: string | null; events: ActivityEvent[]; height_mm: number; prompt: string; description: Record<string, unknown>;
   current_version: number | null; can_undo: boolean; can_redo: boolean;
@@ -101,6 +101,7 @@ export const api = {
   setParams: (id: string, values: Record<string, number>) => request<ProjectState>(`/api/projects/${id}/params`, json("POST", { values })),
   undo: (id: string) => request<ProjectState>(`/api/projects/${id}/undo`, { method: "POST" }),
   redo: (id: string) => request<ProjectState>(`/api/projects/${id}/redo`, { method: "POST" }),
+  restore: (id: string, version: number) => request<ProjectState>(`/api/projects/${id}/versions/${version}/restore`, { method: "POST" }),
   analyze: (file: Blob, name: string) => {
     const form = new FormData();
     form.set("file", file, name);

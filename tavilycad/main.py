@@ -248,6 +248,14 @@ def redo(pid: str):
     return project.state()
 
 
+@app.post("/api/projects/{pid}/versions/{number}/restore")
+def restore_version(pid: str, number: int):
+    project = _project(pid)
+    if not project.restore(number):
+        raise HTTPException(404, "Version not found.")
+    return project.state()
+
+
 @app.get("/api/projects/{pid}/versions/{number}/model.stl")
 def download_stl(pid: str, number: int):
     return FileResponse(_version(pid, number).stl_path, media_type="model/stl", filename=f"tavilycad-{pid}-v{number}.stl")
